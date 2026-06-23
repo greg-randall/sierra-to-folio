@@ -197,12 +197,12 @@ def main():
         f.write("\n".join(log_lines) + "\n")
 
     if first_row:
-        print(f"\nFirst row sample:")
+        print(f"\nFirst row sample:", flush=True)
         for key, value in first_row.items():
             val_str = str(value)
             if len(val_str) > 60:
                 val_str = val_str[:57] + "..."
-            print(f"  {key}: {val_str}")
+            print(f"  {key}: {val_str}", flush=True)
 
     print(f"\nOutput: {OUTPUT_FILE}")
     print(f"Stage 3 complete.")

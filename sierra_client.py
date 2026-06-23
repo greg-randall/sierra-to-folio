@@ -1,8 +1,9 @@
 """
 Thin wrapper around the Sierra REST API.
 
-Uses sierra-ils-utils if available, falls back to raw httpx otherwise.
-Credentials come from environment variables.
+Handles env var loading, base URL construction, OAuth2 authentication,
+and convenience get()/get_raw() methods with retry and token refresh.
+All HTTP goes through a single shared httpx Client.
 """
 
 import os
@@ -33,7 +34,6 @@ class SierraClient:
                 "SIERRA_CLIENT_ID and SIERRA_CLIENT_SECRET "
                 "must be set in environment or .env file."
             )
-
         if not self.host:
             raise ValueError(
                 "SIERRA_HOST must be set in environment or .env file."
@@ -42,103 +42,84 @@ class SierraClient:
         self.base_url = (
             f"https://{self.host}/{self.api_path}/{self.api_version}/"
         )
-        self._token_info = None
         self._http = httpx.Client(timeout=120.0)
-        self._sierra_lib = None
-        self._init_lib()
+        self._token_info = None
+        self._token_fetched_at = 0
 
-    def _init_lib(self):
-        """Try to load sierra-ils-utils; record whether it's available."""
-        try:
-            from sierra_ils_utils import SierraRESTClient
-
-            self._sierra_lib = SierraRESTClient
-            self._using_lib = True
-        except ImportError:
-            self._sierra_lib = None
-            self._using_lib = False
-
-    @property
-    def _token_expired(self):
-        """Check if the stored token is expired or about to expire."""
-        if self._token_info is None:
-            return True
-        expires_at = self._token_info.get("_fetched_at", 0) + self._token_info.get(
-            "expires_in", 3600
-        )
-        return time.time() + 30 >= expires_at  # 30s buffer
+    # ---- auth ----
 
     def authenticate(self):
-        """
-        Obtain an OAuth 2.0 token via client credentials grant.
+        """Obtain an OAuth 2.0 token via client credentials grant.
 
         Returns:
             dict with keys: access_token, token_type, expires_in
         """
-        token_url = f"{self.base_url}token"
         resp = self._http.post(
-            token_url,
+            f"{self.base_url}token",
             auth=httpx.BasicAuth(self.client_id, self.client_secret),
             data={"grant_type": "client_credentials"},
         )
         resp.raise_for_status()
         self._token_info = resp.json()
-        self._token_info["_fetched_at"] = time.time()
+        self._token_fetched_at = time.time()
         return self._token_info
 
-    def get(self, resource, params=None):
-        """
-        GET a resource from the Sierra API.
+    @property
+    def _token_expired(self):
+        if self._token_info is None:
+            return True
+        return time.time() - self._token_fetched_at + 30 >= self._token_info.get(
+            "expires_in", 3600
+        )
 
-        Args:
-            resource: e.g. "items", "bibs", "patrons"
-            params: dict of query parameters (limit, offset, fields, etc.)
-
-        Returns:
-            Parsed JSON response (dict).
-        """
-        # Strip leading/trailing slashes; we append our own
-        resource = resource.strip("/")
-        if self._using_lib:
-            return self._get_via_lib(resource, params)
-        else:
-            return self._get_via_httpx(resource, params)
-
-    def _get_via_lib(self, resource, params):
-        """Use sierra-ils-utils SierraRESTClient."""
-        with self._sierra_lib(
-            base_url=self.base_url,
-            client_id=self.client_id,
-            client_secret=self.client_secret,
-        ) as sierra:
-            resp = sierra.request("GET", f"{resource}", params=params or {})
-            resp.raise_for_status()
-            return resp.json()
-
-    def _get_via_httpx(self, resource, params):
-        """Fallback: raw httpx with manual Bearer auth and token refresh."""
+    def _auth_headers(self, extra=None):
         if self._token_expired:
             self.authenticate()
+        h = {"Authorization": f"Bearer {self._token_info['access_token']}"}
+        if extra:
+            h.update(extra)
+        return h
 
-        headers = {
-            "Authorization": f"Bearer {self._token_info['access_token']}"
-        }
+    # ---- requests ----
+
+    def _request(self, method, resource, params=None, headers=None, retries=3):
+        """Make an HTTP request with retry on 5xx and 401 re-auth."""
+        resource = resource.strip("/")
         url = f"{self.base_url}{resource}"
-        resp = self._http.get(url, params=params or {}, headers=headers)
 
-        # Auto-refresh on 401 and retry once
-        if resp.status_code == 401:
-            self.authenticate()
-            headers["Authorization"] = (
-                f"Bearer {self._token_info['access_token']}"
-            )
-            resp = self._http.get(url, params=params or {}, headers=headers)
+        for attempt in range(retries):
+            h = self._auth_headers(headers)
+            resp = self._http.request(method, url, params=params or {}, headers=h)
+
+            if resp.status_code == 401:
+                self.authenticate()
+                h = self._auth_headers(headers)
+                resp = self._http.request(method, url, params=params or {}, headers=h)
+
+            if resp.status_code < 500:
+                resp.raise_for_status()
+                return resp
+
+            # 5xx: backoff and retry
+            if attempt < retries - 1:
+                time.sleep(2 ** attempt)
 
         resp.raise_for_status()
-        return resp.json()
+        return resp
+
+    def get(self, resource, params=None):
+        """GET a resource. Returns parsed JSON."""
+        return self._request("GET", resource, params=params).json()
+
+    def get_raw(self, resource, params=None, headers=None):
+        """GET a resource. Returns the raw httpx Response.
+
+        Use this when you need response.elapsed, response.content, or
+        custom Accept headers (e.g. application/marc-xml).
+        """
+        return self._request("GET", resource, params=params, headers=headers)
 
     def close(self):
-        """Release the underlying HTTP client."""
         self._http.close()
 
     def __enter__(self):

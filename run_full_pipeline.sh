@@ -1,10 +1,10 @@
 #!/usr/bin/env bash
-# Full Sierra → FOLIO extraction pipeline
+# Full Sierra - FOLIO extraction pipeline
 set -e
 
 START_TIME=$(date '+%Y-%m-%d %H:%M:%S')
 echo "============================================"
-echo " FULL PIPELINE: Sierra → FOLIO Extraction"
+echo " FULL PIPELINE: Sierra - FOLIO Extraction"
 echo " Started: $START_TIME"
 echo "============================================"
 echo ""
@@ -16,17 +16,17 @@ echo ""
 
 # Stage 2a: Items
 echo "--- Stage 2a: Fetch All Items ---"
-python3 stage2a_items.py --max-cache-age 168
+python3 stage2a_items.py --max-cache-age 168 --limit 10000
 echo ""
 
-# Stage 3a: Transform Items → TSV (runs before 2b)
-echo "--- Stage 3a: Transform Items → TSV ---"
+# Stage 3a: Transform Items - TSV (runs before 2b)
+echo "--- Stage 3a: Transform Items - TSV ---"
 python3 stage3a_transform_items.py
 echo ""
 
 # Stage 2b: MARC (from filtered TSV)
 echo "--- Stage 2b: Fetch MARC Records ---"
-python3 stage2b_marc_requests.py --max-cache-age 168
+python3 stage2b_marc_requests.py --max-cache-age 168 --limit 10000
 echo ""
 
 # Stage 3b: Validate MARC

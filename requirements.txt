@@ -5,6 +5,5 @@ httpcore==1.0.9
 httpx==0.28.1
 idna==3.13
 python-dotenv==1.2.2
-sierra-ils-utils==0.1.0
 pymarc>=5.0
 tqdm>=4.0

@@ -5,9 +5,9 @@ Pulls item and bibliographic MARC records from the Sierra ILS REST API and produ
 ## Quickstart
 
 ```bash
-cp .env.example .env   # Edit .env with your Sierra host, API key, and FOLIO domain
+cp .env.example .env   # Fill in your Sierra host, API key, and output prefix
 pip install -r requirements.txt
-./run_full_pipeline.sh
+./run_full_pipeline.sh     # or .\run_full_pipeline.ps1 on Windows
 ```
 
 That's it. First run pulls everything from the Sierra REST API — items and MARC bibliographic records — and produces FOLIO-ready output files. Subsequent runs use cached data and finish in seconds.
@@ -35,6 +35,8 @@ SIERRA_API_VERSION=v6
 SIERRA_CLIENT_ID=
 SIERRA_CLIENT_SECRET=
 OUTPUT_PREFIX=
+# Optional: drop items matching these location code substrings (comma-separated)
+# ITEM_LOCATION_FILTER=onlin,ebook
 ```
 
 Install dependencies:
@@ -86,7 +88,7 @@ The pipeline also writes detailed logs at every stage — record counts, timing,
 
 ## Prior Art
 
-- [sierra-ils-utils](https://github.com/chimpy-me/sierra-ils-utils) — Python wrapper for the Sierra REST API
+- [sierra-ils-utils](https://github.com/chimpy-me/sierra-ils-utils) — Python wrapper for the Sierra REST API (evaluated; this toolkit uses raw httpx instead)
 - [Wellcome Collection catalogue-pipeline](https://github.com/wellcomecollection/catalogue-pipeline) — Production-scale Sierra adapter
 - [Brown University sierra_big_export_code](https://github.com/Brown-University-Library/sierra_big_export_code) — Python MARC export from Sierra
 - [Helsinki helmet-sierra-data-tools](https://github.com/City-of-Helsinki/helmet-sierra-data-tools) — Sierra data tools

@@ -79,14 +79,14 @@ def load_bib_ids(path):
     return sorted(ids)
 
 
-def pull_bib(client, base, headers, bid, debug=False):
-    """Pull MARCXML for a single bib.
+def pull_bib(sierra_client, bid, debug=False):
+    """Pull MARCXML for a single bib via SierraClient.get_raw().
 
     Returns (bid, xml_bytes, error_reason).
-    error_reason is None on success, or a string like "404", "timeout", "5xx".
     """
+    headers = {"Accept": "application/marc-xml"}
     try:
-        r = client.get(f"{base}bibs/{bid}/marc", headers=headers, timeout=25)
+        r = sierra_client.get_raw(f"bibs/{bid}/marc", headers=headers)
         if r.status_code == 200:
             if debug:
                 tqdm.write(f"  bib {bid}: 200 {len(r.content)}B")
@@ -107,16 +107,6 @@ def pull_bib(client, base, headers, bid, debug=False):
         if debug:
             tqdm.write(f"  bib {bid}: error")
         return bid, None, "error"
-
-
-def refresh_token(c):
-    """Check/refresh SierraClient token. Returns fresh auth headers."""
-    if c._token_expired:
-        c.authenticate()
-    return {
-        "Authorization": f"Bearer {c._token_info['access_token']}",
-        "Accept": "application/marc-xml",
-    }
 
 
 def xml_to_marc(xml_bytes, bib_id):
@@ -255,13 +245,6 @@ def main():
     c = SierraClient()
     _safe_auth(c)
 
-    # Shared httpx client with connection pooling
-    client = httpx.Client(
-        timeout=30,
-        limits=httpx.Limits(max_keepalive_connections=args.workers * 2,
-                            max_connections=args.workers * 4),
-    )
-
     # Progress
     pbar = tqdm(total=len(all_ids), desc="Fetching MARC", unit=" recs",
                 initial=already_cached)
@@ -275,13 +258,7 @@ def main():
         for chunk_start in range(0, len(to_fetch), BATCH_SIZE):
             chunk = to_fetch[chunk_start:chunk_start + BATCH_SIZE]
 
-            # Refresh token periodically (every 30 min)
-            if time.time() - c._token_info.get("_fetched_at", 0) > 1800:
-                _safe_auth(c)
-
-            headers = refresh_token(c)
-            futures = {ex.submit(pull_bib, client, c.base_url, headers, bid,
-                                 args.debug): bid
+            futures = {ex.submit(pull_bib, c, bid, args.debug): bid
                        for bid in chunk}
 
             for f in as_completed(futures):
@@ -321,8 +298,8 @@ def main():
                             error_counts["error"] += 1
                 pbar.update(1)
 
+    c.close()
     pbar.close()
-    client.close()
 
     # Combine: only include cached files for bib IDs in the current ID list
     combined = 0

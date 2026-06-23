@@ -80,32 +80,12 @@ def load_cached_batches(max_age_hours=None):
 
 
 def fetch_batch(client, start_id, limit, debug=False):
-    """Fetch one batch of items using ID-range pagination.
-
-    Uses raw httpx when debugging to capture server timing and response size.
-    """
-    import json as _json
-    import httpx
-
+    """Fetch one batch of items using ID-range pagination."""
     id_range = f"[{start_id},]"
 
     t0 = time.monotonic()
-
-    # Authenticate and make request directly to capture response metadata
-    if client._token_expired:
-        client.authenticate()
-    headers = {"Authorization": f"Bearer {client._token_info['access_token']}"}
-    url = f"{client.base_url}items"
-
     try:
-        resp = client._http.get(url, params={"id": id_range, "limit": limit},
-                                headers=headers)
-        if resp.status_code == 401:
-            client.authenticate()
-            headers["Authorization"] = f"Bearer {client._token_info['access_token']}"
-            resp = client._http.get(url, params={"id": id_range, "limit": limit},
-                                    headers=headers)
-        resp.raise_for_status()
+        resp = client.get_raw("items", {"id": id_range, "limit": limit})
     except Exception as e:
         t_total = time.monotonic() - t0
         print(f"  [{start_id:>8}] ERROR  time={t_total:.2f}s  {e}")
@@ -327,9 +307,23 @@ def main():
         SIZE_FILE.write_text(str(start_id - START_ID))
 
     # Combine cached batches into final output
-    print(f"\nCombining {len(cached_batches)} cached batches...")
+    # Combine only up to --limit if set
+    batches_to_combine = cached_batches
+    if args.limit:
+        # Walk batches in order and stop when we have enough
+        limited = []
+        count = 0
+        for cb in cached_batches:
+            limited.append(cb)
+            count += cb["count"]
+            if count >= args.limit:
+                break
+        batches_to_combine = limited
+    print(f"\nCombining {len(batches_to_combine)} cached batches"
+          + (f" (of {len(cached_batches)} total, --limit {args.limit:,})" if args.limit else "")
+          + "...")
     all_entries, total_deleted, active_with_bib, active_without_bib = \
-        combine_cached(cached_batches)
+        combine_cached(batches_to_combine)
 
     combined = {
         "entries": all_entries,
@@ -349,7 +343,8 @@ def main():
 
     print(f"\n{'='*60}")
     print(f"COMPLETE:")
-    print(f"  Cached batches: {len(cached_batches)}")
+    print(f"  Cached batches: {len(batches_to_combine)}"
+          + (f" (of {len(cached_batches)} total)" if args.limit else ""))
     print(f"  Total records: {len(all_entries):,}")
     print(f"  Active: {total_active:,}")
     print(f"  Deleted: {total_deleted:,}")
